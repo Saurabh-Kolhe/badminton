@@ -19,9 +19,10 @@ const API_HEADERS = {
   "content-type": "application/json"
 };
 
-// The previous collection target (already met). Sessions up to and
-// including the session that crossed this amount go into Old History.
-const PREVIOUS_TARGET = 1080;
+// Sessions on or before this date go into Old History;
+// sessions strictly after this date count toward the current target.
+// Month is 0-indexed (6 = July).
+const OLD_HISTORY_CUTOFF_DATE = new Date(2026, 6, 5);
 
 // The current fresh collection target.
 const CURRENT_TARGET = 1180;
@@ -43,7 +44,7 @@ const SESSION_RATES = {
 /* ── Application State ──────────────────────────────────────── */
 
 // All sessions loaded from DB, sorted chronologically.
-// Each entry: { _id, date: "dd-mm-yyyy", duration, cost }
+// Each entry: { _id, date: "dd-mm-yyyy", durationType, cost }
 let allSessions = [];
 
 // The duration type selected in the UI for the next entry.
@@ -287,25 +288,14 @@ function buildSessionListHTML(sessionList) {
 /* ── UI: Main Render ─────────────────────────────────────────── */
 
 function renderUI() {
-  // ── 1. Split sessions into "old" (≤ PREVIOUS_TARGET) and "current" ──
-  let runningTotal = 0;
-  let splitAtIndex = -1;   // index of session that met the previous target
+  // ── 1. Split sessions by OLD_HISTORY_CUTOFF_DATE (<= 12 Jul 2026 vs > 12 Jul 2026) ──
+  const oldHistorySessions = allSessions.filter(
+    s => parseDateString(s.date) <= OLD_HISTORY_CUTOFF_DATE
+  );
 
-  for (let i = 0; i < allSessions.length; i++) {
-    runningTotal += allSessions[i].cost;
-    if (runningTotal >= PREVIOUS_TARGET) {
-      splitAtIndex = i;
-      break;
-    }
-  }
-
-  const oldHistorySessions     = splitAtIndex >= 0
-    ? allSessions.slice(0, splitAtIndex + 1)
-    : allSessions.slice();
-
-  const currentPeriodSessions  = splitAtIndex >= 0
-    ? allSessions.slice(splitAtIndex + 1)
-    : [];
+  const currentPeriodSessions = allSessions.filter(
+    s => parseDateString(s.date) > OLD_HISTORY_CUTOFF_DATE
+  );
 
   // ── 2. Compute stats for the current period (toward CURRENT_TARGET) ──
   const amountCollected = currentPeriodSessions.reduce((sum, s) => sum + s.cost, 0);
@@ -337,11 +327,9 @@ function renderUI() {
     }
   }
 
-  // When the new target is met, the current period sessions merge into old history
-  const visibleCurrentSessions  = newTargetMetIndex >= 0 ? [] : currentPeriodSessions;
-  const visibleOldSessions      = newTargetMetIndex >= 0
-    ? [...oldHistorySessions, ...currentPeriodSessions]
-    : oldHistorySessions;
+  // Keep current period sessions visible in View History and old sessions in View Old History
+  const visibleCurrentSessions = currentPeriodSessions;
+  const visibleOldSessions     = oldHistorySessions;
 
   // ── 5. History list buttons ──────────────────────────────────────────
   $("#btn-view-history").prop("disabled", visibleCurrentSessions.length === 0);
